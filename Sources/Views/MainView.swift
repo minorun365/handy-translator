@@ -8,6 +8,7 @@ struct MainView: View {
     @State private var showsSessions = false
     @State private var cardHeight: CGFloat = 0
     @State private var bodyHeight: CGFloat = 0
+    @State private var openedEntry: SessionEntry?
     @AppStorage("summaryCollapsed") private var summaryCollapsed = false
 
     private let translation = TranslationSession.Configuration(
@@ -20,8 +21,12 @@ struct MainView: View {
             topBar
             GeometryReader { proxy in
                 ZStack(alignment: .top) {
-                    captionPane(height: proxy.size.height)
-                    summaryCard(limit: proxy.size.height * 0.46)
+                    if isIdle {
+                        recordsPane
+                    } else {
+                        captionPane(height: proxy.size.height)
+                        summaryCard(limit: proxy.size.height * 0.46)
+                    }
                 }
                 .overlay(alignment: .bottom) { bottomBar }
             }
@@ -40,6 +45,109 @@ struct MainView: View {
         .sheet(isPresented: $showsHistory) { HistoryView(model: model) }
         .sheet(isPresented: $showsSettings) { SettingsView(model: model) }
         .sheet(isPresented: $showsSessions) { SessionsView(model: model) }
+        .sheet(item: $openedEntry) { entry in
+            NavigationStack {
+                if let record = model.record(for: entry) {
+                    SessionDetailView(entry: entry, record: record, showsEnglish: model.showEnglish)
+                        .navigationTitle("記録")
+                        .sheetChrome { openedEntry = nil }
+                }
+            }
+            .tint(Theme.ink)
+            .preferredColorScheme(.light)
+        }
+    }
+
+    /// 字幕も要約もまだ無いとき（起動直後）は、真ん中に記録の一覧を出す。
+    private var isIdle: Bool {
+        !model.isRecording && model.lines.isEmpty && model.liveEnglish.isEmpty && model.summary.isEmpty
+    }
+
+    // MARK: 記録の一覧（起動直後の画面）
+
+    private var recordsPane: some View {
+        let sessions = model.sessions
+        let thisWeek = sessions.filter { Calendar.current.isDate($0.startedAt, equalTo: Date(), toGranularity: .weekOfYear) }
+        let older = sessions.filter { !thisWeek.contains($0) }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("記録")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                    .padding(.top, 2)
+                if sessions.isEmpty {
+                    VStack(spacing: 8) {
+                        Text("まだ記録はありません")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Theme.sub)
+                        Text("聞き取りを停止すると、ここに記録が並びます")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Theme.mute)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 160)
+                } else {
+                    Text(Self.totals(sessions))
+                        .font(.system(size: 13).monospacedDigit())
+                        .foregroundStyle(Theme.mute)
+                        .padding(.top, 4)
+                        .padding(.bottom, 22)
+                    recordGroup("今週", thisWeek)
+                    recordGroup("それより前", older)
+                }
+                // 下端のボタンに一覧が隠れないよう、末尾を空けておく。
+                Color.clear.frame(height: 110)
+            }
+            .padding(.horizontal, Theme.edge)
+        }
+        .scrollIndicators(.hidden)
+        // 下端のボタンの手前で、一覧を白へ溶かす。
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 64)
+                Color.clear.frame(height: 40)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func recordGroup(_ label: String, _ entries: [SessionEntry]) -> some View {
+        if !entries.isEmpty {
+            Text(label)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.mute)
+                .padding(.leading, 6)
+                .padding(.bottom, 8)
+            VStack(spacing: 0) {
+                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                    if index > 0 { Rectangle().fill(Theme.hairline).frame(height: 1) }
+                    Button { openedEntry = entry } label: {
+                        HStack(spacing: 10) {
+                            SessionRow(entry: entry, showsCloud: false)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Theme.mute.opacity(0.7))
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .background(Theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .padding(.horizontal, -Theme.edge + 12)
+            .padding(.bottom, 22)
+        }
+    }
+
+    private static func totals(_ sessions: [SessionEntry]) -> String {
+        let minutes = sessions.reduce(0) { $0 + $1.minutes }
+        let time = minutes >= 60 ? "\(minutes / 60)時間\(minutes % 60)分" : "\(minutes)分"
+        return "\(sessions.count)件・合計 \(time)"
     }
 
     // MARK: 上端
@@ -271,7 +379,11 @@ struct MainView: View {
                             .frame(width: 64, height: 64)
                     } else {
                         HStack(spacing: 10) {
-                            if model.isPreparing { ProgressView().tint(.white) }
+                            if model.isPreparing {
+                                ProgressView().tint(.white)
+                            } else {
+                                Image(systemName: "mic.fill").font(.system(size: 16, weight: .semibold))
+                            }
                             Text(model.isPreparing ? "準備中" : "聞き取りを開始")
                                 .font(.system(size: 17, weight: .semibold))
                         }

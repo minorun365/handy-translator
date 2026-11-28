@@ -57,7 +57,7 @@ struct SessionsView: View {
     }
 }
 
-private struct SessionRow: View {
+struct SessionRow: View {
     let entry: SessionEntry
     let showsCloud: Bool
 
@@ -93,7 +93,7 @@ private struct SessionRow: View {
     }
 }
 
-private struct SessionDetailView: View {
+struct SessionDetailView: View {
     let entry: SessionEntry
     let record: SessionRecord
     let showsEnglish: Bool

@@ -4,7 +4,7 @@
 
 Mac 向けの会議文字起こしアプリ「[文字起こしちゃん](https://github.com/minorun365/live-dictation)」の iPhone 版にあたります。
 
-![通訳くんの画面。左から、聞き取り中の要約と字幕、5分ごとの要約の履歴、過去の記録の一覧](docs/screenshots.png)
+![通訳くんの画面。左から、起動時に出る記録の一覧、聞き取り中の要約と字幕、5分ごとの要約の履歴](docs/screenshots.png)
 
 ## 動作環境
 

@@ -2,7 +2,7 @@ import AVFoundation
 import Speech
 
 /// マイク（または音声ファイル）から音を取り込み、認識器へ流す。
-/// 同じ音を16kHzで直近ぶんだけ手元に残し、聞き直し（Whisper）に使う。
+/// 聞き直し（Whisper）を使うときだけ、同じ音を16kHzで直近ぶんだけ手元に残す。
 final class AudioInput: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let lock = NSLock()
@@ -26,7 +26,8 @@ final class AudioInput: @unchecked Sendable {
 
     func startMicrophone(
         analyzerFormat: AVAudioFormat,
-        continuation: AsyncStream<AnalyzerInput>.Continuation
+        continuation: AsyncStream<AnalyzerInput>.Continuation,
+        keepsRecentAudio: Bool
     ) throws {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
@@ -36,7 +37,7 @@ final class AudioInput: @unchecked Sendable {
 
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
-        configure(sourceFormat: format, analyzerFormat: analyzerFormat, continuation: continuation)
+        configure(sourceFormat: format, analyzerFormat: analyzerFormat, continuation: continuation, keepsRecentAudio: keepsRecentAudio)
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
             self?.consume(buffer)
@@ -49,11 +50,12 @@ final class AudioInput: @unchecked Sendable {
     func startFile(
         url: URL,
         analyzerFormat: AVAudioFormat,
-        continuation: AsyncStream<AnalyzerInput>.Continuation
+        continuation: AsyncStream<AnalyzerInput>.Continuation,
+        keepsRecentAudio: Bool
     ) throws {
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
-        configure(sourceFormat: format, analyzerFormat: analyzerFormat, continuation: continuation)
+        configure(sourceFormat: format, analyzerFormat: analyzerFormat, continuation: continuation, keepsRecentAudio: keepsRecentAudio)
         let chunk = AVAudioFrameCount(format.sampleRate / 10)
         fileTask = Task.detached { [weak self] in
             while !Task.isCancelled {
@@ -97,14 +99,16 @@ final class AudioInput: @unchecked Sendable {
     private func configure(
         sourceFormat: AVAudioFormat,
         analyzerFormat: AVAudioFormat,
-        continuation: AsyncStream<AnalyzerInput>.Continuation
+        continuation: AsyncStream<AnalyzerInput>.Continuation,
+        keepsRecentAudio: Bool
     ) {
         lock.withLock {
             self.continuation = continuation
             self.analyzerFormat = analyzerFormat
             analyzerConverter = AVAudioConverter(from: sourceFormat, to: analyzerFormat)
-            ringConverter = AVAudioConverter(from: sourceFormat, to: ringFormat)
-            ring.removeAll(keepingCapacity: true)
+            // 聞き直し（Whisper）を使わないときは、控えの変換と保持をまるごと省く。
+            ringConverter = keepsRecentAudio ? AVAudioConverter(from: sourceFormat, to: ringFormat) : nil
+            ring.removeAll(keepingCapacity: keepsRecentAudio)
             ringStartSample = 0
         }
     }

@@ -156,9 +156,12 @@ struct MainView: View {
         HStack(spacing: 12) {
             if model.isRecording {
                 Circle().fill(Theme.live).frame(width: 8, height: 8)
-                Text(clock(model.elapsed))
-                    .font(.system(size: 15, weight: .medium).monospacedDigit())
-                    .foregroundStyle(Theme.ink)
+                // 経過時間はこの部品だけで毎秒描き直す。画面全体を毎秒作り直さない。
+                TimelineView(.periodic(from: model.startedAt, by: 1)) { context in
+                    Text(clock(context.date.timeIntervalSince(model.startedAt)))
+                        .font(.system(size: 15, weight: .medium).monospacedDigit())
+                        .foregroundStyle(Theme.ink)
+                }
             } else {
                 Text("通訳くん")
                     .font(.system(size: 15, weight: .semibold))

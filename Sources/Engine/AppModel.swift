@@ -31,7 +31,6 @@ final class AppModel: ObservableObject {
     // 画面に出すもの
     @Published private(set) var isRecording = false
     @Published private(set) var isPreparing = false
-    @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var lines: [CaptionLine] = []
     @Published private(set) var liveEnglish = ""
     @Published private(set) var liveJapanese = ""
@@ -71,11 +70,20 @@ final class AppModel: ObservableObject {
     private var analyzer: SpeechAnalyzer?
     private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
     private var tasks: [Task<Void, Never>] = []
-    private var startedAt = Date()
+    private(set) var startedAt = Date()
+    private var elapsed: TimeInterval = 0
     private var cloudDownUntil = Date.distantPast
     private var lastSummarySource = ""
     private var lastCardAt = Date()
     private var liveRevision = 0
+    // 途中の英語は1秒に数回届く。画面への反映と端末内の途中訳は間引いて、本体の発熱を抑える。
+    private static let liveDisplayInterval: TimeInterval = 0.5
+    private static let liveTranslateInterval: TimeInterval = 1.0
+    private static let liveTranslateMinNewWords = 3
+    private var lastLiveDisplayAt = Date.distantPast
+    private var lastLiveTranslateAt = Date.distantPast
+    private var lastLiveTranslateWords = 0
+    private var liveTranslateCount = 0
     private var refineInFlight = false
     private var timingSums: [String: (total: Double, count: Int)] = [:]
     private var problems: [String] = []
@@ -234,6 +242,8 @@ final class AppModel: ObservableObject {
             timingSums = [:]
             liveEnglish = ""
             liveJapanese = ""
+            resetLiveThrottle()
+            liveTranslateCount = 0
             summary = SummaryCard(id: UUID(), at: Date(), overview: "", points: [])
             lastSummarySource = ""
             startedAt = Date()
@@ -256,9 +266,9 @@ final class AppModel: ObservableObject {
                         await self?.stop()
                     }
                 }
-                try audio.startFile(url: fileURL, analyzerFormat: analyzerFormat, continuation: continuation)
+                try audio.startFile(url: fileURL, analyzerFormat: analyzerFormat, continuation: continuation, keepsRecentAudio: useWhisper)
             } else {
-                try audio.startMicrophone(analyzerFormat: analyzerFormat, continuation: continuation)
+                try audio.startMicrophone(analyzerFormat: analyzerFormat, continuation: continuation, keepsRecentAudio: useWhisper)
             }
 
             isRecording = true
@@ -302,6 +312,10 @@ final class AppModel: ObservableObject {
         analyzer = nil
         await refreshSummary(force: true)
         pushCardIfNeeded(force: true)
+        elapsed = Date().timeIntervalSince(startedAt)
+        if elapsed >= 60 {
+            timings["liveTranslatesPerMinute"] = Double(liveTranslateCount) / (elapsed / 60)
+        }
         sampleMetrics()
         for task in tasks { task.cancel() }
         tasks = []
@@ -318,6 +332,7 @@ final class AppModel: ObservableObject {
             liveEnglish = ""
             liveJapanese = ""
             liveRevision += 1
+            resetLiveThrottle()
             let line = CaptionLine(
                 id: UUID(), english: text, japanese: "", stage: .fast,
                 heardAgain: false, at: Date(), audioStart: start, audioEnd: end
@@ -330,10 +345,27 @@ final class AppModel: ObservableObject {
                 scheduleRefine()
             }
         } else {
-            liveEnglish = text
             liveRevision += 1
-            translationContinuation?.yield(.live(text: text, revision: liveRevision))
+            let now = Date()
+            if now.timeIntervalSince(lastLiveDisplayAt) >= Self.liveDisplayInterval || liveEnglish.isEmpty {
+                liveEnglish = text
+                lastLiveDisplayAt = now
+            }
+            let words = text.split(separator: " ").count
+            if now.timeIntervalSince(lastLiveTranslateAt) >= Self.liveTranslateInterval,
+               words - lastLiveTranslateWords >= Self.liveTranslateMinNewWords {
+                lastLiveTranslateAt = now
+                lastLiveTranslateWords = words
+                liveTranslateCount += 1
+                translationContinuation?.yield(.live(text: text, revision: liveRevision))
+            }
         }
+    }
+
+    private func resetLiveThrottle() {
+        lastLiveDisplayAt = .distantPast
+        lastLiveTranslateAt = .distantPast
+        lastLiveTranslateWords = 0
     }
 
     // MARK: - 即時訳（端末内）
@@ -350,14 +382,18 @@ final class AppModel: ObservableObject {
             case .final(let id):
                 guard let index = lines.firstIndex(where: { $0.id == id }) else { continue }
                 let source = lines[index].english
+                let started = Date()
                 guard let response = try? await session.translate(source) else { continue }
+                record("finalTranslateSeconds", Date().timeIntervalSince(started))
                 if let current = lines.firstIndex(where: { $0.id == id }),
                    lines[current].stage == .fast, lines[current].english == source {
                     lines[current].japanese = response.targetText
                 }
             case .live(let text, let revision):
                 guard revision == liveRevision else { continue }
+                let started = Date()
                 guard let response = try? await session.translate(text) else { continue }
+                record("liveTranslateSeconds", Date().timeIntervalSince(started))
                 if revision == liveRevision { liveJapanese = response.targetText }
             }
         }
@@ -587,6 +623,9 @@ final class AppModel: ObservableObject {
             rows.append(("本体の熱", "最大「\(worst)」／いま「\(metrics.last?.thermal ?? "")」"))
         }
         let labels: [(String, String, String)] = [
+            ("finalTranslateSeconds", "即時訳（確定した文）", "秒"),
+            ("liveTranslateSeconds", "途中訳", "秒"),
+            ("liveTranslatesPerMinute", "途中訳の回数", "回／分"),
             ("cloudRefineSeconds", "訳し直し（クラウド）", "秒"),
             ("localRefineSeconds", "訳し直し（端末内）", "秒"),
             ("cloudSummarySeconds", "要約（クラウド）", "秒"),

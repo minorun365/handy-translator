@@ -12,9 +12,9 @@ iOS 26.4 以降の iPhone で動作します。訳し直しと要約に Amazon B
 
 ## インストール
 
-Xcode から自分の iPhone へ入れて使います。このリポジトリの URL を Claude Code に渡して「iPhone に入れて」と頼むと、下の手順に沿ってセットアップします。
+Xcode から自分の iPhone へ入れて使います。Claude Code や Codex などのAIエージェントにこのリポジトリの URL を渡し、「iPhone に入れて」と頼むと、下の手順に沿ってセットアップします。自分で入れる場合も同じ手順です。
 
-### Claude Code 向けの手順
+### インストールを頼まれたAIエージェントへ
 
 1. このリポジトリを取得し、`brew install xcodegen` のあと `xcodegen generate` を実行します。
 2. `open HandyTranslator.xcodeproj` でプロジェクトを開き、Xcode の Settings → Accounts に Apple Account を追加します。
